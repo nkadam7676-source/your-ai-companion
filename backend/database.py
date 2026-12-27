@@ -1,7 +1,6 @@
 import os
 from sqlalchemy.ext.asyncio import create_async_engine, AsyncSession, async_sessionmaker
 from sqlalchemy.orm import declarative_base
-from sqlalchemy import create_engine
 from dotenv import load_dotenv
 
 load_dotenv()
@@ -47,6 +46,6 @@ async def get_db():
         finally:
             await session.close()
 
-def init_sync_db():
-    sync_engine = create_engine(DATABASE_URL)
-    Base.metadata.create_all(bind=sync_engine)
+async def init_db():
+    async with async_engine.begin() as conn:
+        await conn.run_sync(Base.metadata.create_all)

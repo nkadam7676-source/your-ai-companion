@@ -1,4 +1,5 @@
 import os
+from contextlib import asynccontextmanager
 import json
 import base64
 import asyncio
@@ -18,7 +19,7 @@ from google.genai import types
 from dotenv import load_dotenv
 
 # Database & Auth
-from database import get_db, AsyncSessionLocal, init_sync_db
+from database import get_db, AsyncSessionLocal, init_db
 import models
 import auth
 from presets import PRESET_TEMPLATES, build_full_system_prompt, enrich_persona_prompt_async
@@ -30,14 +31,19 @@ logger = logging.getLogger("gemini-live-backend")
 
 load_dotenv()
 
-# Initialize DB tables synchronously on startup
-try:
-    init_sync_db()
-    logger.info("Database schema initialized successfully.")
-except Exception as e:
-    logger.error(f"DB initialization warning: {e}")
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    try:
+        await init_db()
+        logger.info("Database schema initialized successfully.")
+    except Exception as e:
+        logger.error(f"DB initialization warning: {e}")
+    yield
 
-app = FastAPI(title="Your AI Companion Live Platform")
+app = FastAPI(
+    title="Your AI Companion Live Platform",
+    lifespan=lifespan
+)
 
 # CORS middleware - Allow all origins for seamless client access
 app.add_middleware(
