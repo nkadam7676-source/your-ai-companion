@@ -649,6 +649,21 @@ async def websocket_endpoint(
                 try:
                     while True:
                         async for response in session.receive():
+                            go_away = getattr(response, "go_away", None)
+                            if go_away is not None:
+                                logger.warning(
+                                    "Gemini Live sent GoAway; ending session gracefully: %s",
+                                    go_away
+                                )
+                                try:
+                                    await websocket.send_json({
+                                        "type": "error",
+                                        "message": "Gemini Live session duration reached. Please reconnect to continue."
+                                    })
+                                except Exception:
+                                    pass
+                                return
+
                             server_content = response.server_content
 
                             if server_content:
@@ -785,6 +800,9 @@ async def websocket_endpoint(
             )
             for t in pending:
                 t.cancel()
+
+            if pending:
+                await asyncio.gather(*pending, return_exceptions=True)
 
     except WebSocketDisconnect:
         logger.info("WebSocket disconnected.")
