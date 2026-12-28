@@ -494,7 +494,7 @@ async def websocket_endpoint(
     tools = [{"function_declarations": [set_expression, play_animation]}]
 
     model_name = os.getenv("MODEL_NAME", "gemini-3.1-flash-live-preview")
-    client = genai.Client(api_key=api_key)
+    client = genai.Client(api_key=api_key, http_options=types.HttpOptions(api_version="v1beta"))
 
     config = types.LiveConnectConfig(
         response_modalities=[types.Modality.AUDIO],
