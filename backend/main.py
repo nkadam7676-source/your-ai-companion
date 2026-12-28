@@ -606,7 +606,7 @@ async def websocket_endpoint(
                                     persona_id,
                                     user_id,
                                     list(transcript_turns),
-                                    custom_api_key=custom_gemini_key
+                                    custom_api_key=api_key
                                 )
                                 if mem_obj:
                                     await websocket.send_json({
@@ -795,7 +795,7 @@ async def websocket_endpoint(
                         persona_id,
                         user_id,
                         list(transcript_turns),
-                        custom_api_key=custom_gemini_key
+                        custom_api_key=api_key
                     )
             except Exception as e:
                 logger.error(f"Final memory save error: {e}")
