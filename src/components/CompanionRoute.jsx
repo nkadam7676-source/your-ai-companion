@@ -130,22 +130,40 @@ export function CompanionRoute({ slug = 'sara' }) {
 
       if (!wsRef.current || wsRef.current.readyState !== WebSocket.OPEN) {
         const customApiKey = (localStorage.getItem('gemini_api_key') || '').trim();
-        const keyParam = customApiKey ? `&gemini_api_key=${encodeURIComponent(customApiKey)}` : '';
-        const wsUrl = `${WS_BASE_URL}/ws/${slug}?token=${token}${keyParam}`;
+
+        const ticketResponse = await fetch(
+          `${API_BASE}/api/ws-ticket?slug=${encodeURIComponent(slug)}`,
+          { headers: { Authorization: `Bearer ${token}` } }
+        );
+
+        if (!ticketResponse.ok) {
+          throw new Error("Could not create WebSocket ticket. Please log in again.");
+        }
+
+        const { ticket } = await ticketResponse.json();
+        const wsUrl = `${WS_BASE_URL}/ws/${encodeURIComponent(slug)}`;
         const ws = new WebSocket(wsUrl);
         wsRef.current = ws;
 
         ws.onopen = () => {
-          console.log(`Connected to Gemini Live Backend for persona: ${slug}`);
-          setIsConnected(true);
-          startMediaCapture();
+          ws.send(JSON.stringify({
+            type: 'auth',
+            ticket,
+            gemini_api_key: customApiKey
+          }));
+          console.log(`Authentication sent for persona: ${slug}`);
         };
 
         ws.onmessage = async (event) => {
           const msg = JSON.parse(event.data);
 
-          if (msg.type === 'status' && msg.persona) {
-            setPersona(prev => ({ ...prev, ...msg.persona }));
+          if (msg.type === 'status' && msg.status === 'connected') {
+            console.log(`Authenticated and connected for persona: ${slug}`);
+            setIsConnected(true);
+            startMediaCapture();
+            if (msg.persona) {
+              setPersona(prev => ({ ...prev, ...msg.persona }));
+            }
           }
           else if (msg.type === 'memory_updated') {
             console.log("Realtime memory update received:", msg.context_memory);
@@ -193,8 +211,7 @@ export function CompanionRoute({ slug = 'sara' }) {
             stopAndClearAudioPlayback();
             setQuotaError({
               title: msg.title || 'API Key Limit Exceeded',
-              message: msg.message || 'The Gemini API key quota has been exhausted. Please add your own key or contact sapandeep318@gmail.com for premium tier access.',
-              contact_email: msg.contact_email || 'sapandeep318@gmail.com'
+              message: msg.message || 'The Gemini API key quota has been exhausted. Please add your own Gemini API key.',
             });
           }
           else if (msg.type === 'error') {
@@ -212,7 +229,6 @@ export function CompanionRoute({ slug = 'sara' }) {
               setQuotaError({
                 title: 'Gemini API Quota Exhausted',
                 message: msg.message || 'The Gemini API key has exceeded its rate limit or is invalid.',
-                contact_email: 'sapandeep318@gmail.com'
               });
             } else {
               setErrorMsg(msg.message);
@@ -652,31 +668,6 @@ export function CompanionRoute({ slug = 'sara' }) {
             <p style={{ fontSize: '0.92rem', color: '#cbd5e1', lineHeight: '1.55', margin: '0 0 1.5rem' }}>
               {quotaError.message}
             </p>
-
-            <div style={{
-              background: 'linear-gradient(135deg, rgba(234, 179, 8, 0.12) 0%, rgba(249, 115, 22, 0.12) 100%)',
-              border: '1px solid rgba(234, 179, 8, 0.3)',
-              borderRadius: '14px',
-              padding: '14px',
-              fontSize: '0.88rem',
-              color: '#fef08a',
-              marginBottom: '1.75rem',
-              textAlign: 'left',
-              lineHeight: '1.5'
-            }}>
-              <div style={{ fontWeight: 600, marginBottom: '0.25rem' }}>
-                💎 Want Dedicated High-Speed Access?
-              </div>
-              <div>
-                To purchase premium tier access with no rate limits, email{' '}
-                <a
-                  href="mailto:sapandeep318@gmail.com?subject=Buy%20Premium%20Tier%20Access"
-                  style={{ color: '#fed7aa', fontWeight: 700, textDecoration: 'underline' }}
-                >
-                  sapandeep318@gmail.com
-                </a>.
-              </div>
-            </div>
 
             <div style={{ display: 'flex', gap: '0.75rem', justifyContent: 'center' }}>
               <button

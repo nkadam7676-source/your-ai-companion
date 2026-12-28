@@ -72,7 +72,7 @@ Format your response STRICTLY as valid JSON:
     try:
         client = genai.Client(api_key=api_key)
         response = await client.aio.models.generate_content(
-            model="gemini-2.5-flash",
+            model="gemini-3.5-flash-lite",
             contents=prompt,
         )
 

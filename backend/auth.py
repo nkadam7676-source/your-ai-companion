@@ -10,7 +10,9 @@ from sqlalchemy import select
 from database import get_db
 import models
 
-SECRET_KEY = os.getenv("JWT_SECRET", "sara_ai_super_secret_jwt_key_2026_x9vI")
+SECRET_KEY = os.getenv("JWT_SECRET")
+if not SECRET_KEY:
+    raise RuntimeError("JWT_SECRET environment variable is required.")
 ALGORITHM = "HS256"
 ACCESS_TOKEN_EXPIRE_MINUTES = 60 * 24 * 7  # 7 days
 

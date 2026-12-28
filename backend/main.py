@@ -5,6 +5,8 @@ import base64
 import asyncio
 import logging
 import uuid
+import secrets
+import hashlib
 from typing import Optional, List
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect, Depends, HTTPException, status, Query
 from fastapi.staticfiles import StaticFiles
@@ -12,8 +14,8 @@ from fastapi.responses import FileResponse
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 from sqlalchemy.ext.asyncio import AsyncSession
-from datetime import datetime, timezone
-from sqlalchemy import select, text
+from datetime import datetime, timezone, timedelta
+from sqlalchemy import select, text, update
 from google import genai
 import google.genai
 from google.genai import types
@@ -175,6 +177,42 @@ async def login(req: LoginRequest, db: AsyncSession = Depends(get_db)):
         }
     }
 
+@app.post("/api/ws-ticket")
+async def create_ws_ticket(
+    slug: str,
+    current_user: models.User = Depends(auth.get_current_user),
+    db: AsyncSession = Depends(get_db)
+):
+    persona_slug = slug.strip().lower()
+    if not persona_slug or len(persona_slug) > 100:
+        raise HTTPException(status_code=400, detail="Invalid persona.")
+
+    result = await db.execute(
+        select(models.Persona).where(
+            models.Persona.slug == persona_slug,
+            models.Persona.user_id == current_user.id
+        )
+    )
+    persona = result.scalars().first()
+
+    if not persona:
+        raise HTTPException(status_code=404, detail="Persona not found.")
+
+    raw_ticket = secrets.token_urlsafe(32)
+    ticket_hash = hashlib.sha256(raw_ticket.encode("utf-8")).hexdigest()
+
+    ticket = models.WebSocketTicket(
+        user_id=current_user.id,
+        persona_slug=persona_slug,
+        token_hash=ticket_hash,
+        expires_at=datetime.now(timezone.utc) + timedelta(seconds=60)
+    )
+    db.add(ticket)
+    await db.commit()
+
+    return {"ticket": raw_ticket, "expires_in": 60}
+
+
 @app.get("/api/auth/me")
 async def get_me(current_user: models.User = Depends(auth.get_current_user)):
     return {
@@ -199,16 +237,15 @@ async def get_presets():
 
 @app.get("/api/personas")
 async def list_personas(
-    current_user: Optional[models.User] = Depends(auth.get_current_user_optional),
+    current_user: models.User = Depends(auth.get_current_user),
     db: AsyncSession = Depends(get_db)
 ):
-    if current_user:
-        result = await db.execute(select(models.Persona).where(models.Persona.user_id == current_user.id).order_by(models.Persona.created_at.desc()))
-        personas = result.scalars().all()
-    else:
-        # Return all public/demo personas
-        result = await db.execute(select(models.Persona).limit(10))
-        personas = result.scalars().all()
+    result = await db.execute(
+        select(models.Persona)
+        .where(models.Persona.user_id == current_user.id)
+        .order_by(models.Persona.created_at.desc())
+    )
+    personas = result.scalars().all()
 
     return [
         {
@@ -277,36 +314,17 @@ async def create_persona(
 @app.get("/api/personas/{slug}")
 async def get_persona_by_slug(
     slug: str,
-    current_user: Optional[models.User] = Depends(auth.get_current_user_optional),
+    current_user: models.User = Depends(auth.get_current_user),
     db: AsyncSession = Depends(get_db)
 ):
-    # Try finding user's persona or default fallback
-    query = select(models.Persona).where(models.Persona.slug == slug.lower())
-    if current_user:
-        query = query.where(models.Persona.user_id == current_user.id)
-    
+    query = select(models.Persona).where(
+        models.Persona.slug == slug.lower(),
+        models.Persona.user_id == current_user.id
+    )
     result = await db.execute(query)
     persona = result.scalars().first()
 
-    # Fallback to any persona with matching slug or preset
     if not persona:
-        fallback_query = select(models.Persona).where(models.Persona.slug == slug.lower())
-        res = await db.execute(fallback_query)
-        persona = res.scalars().first()
-
-    if not persona:
-        # Check standard static presets
-        if slug.lower() in PRESET_TEMPLATES:
-            preset = PRESET_TEMPLATES[slug.lower()]
-            return {
-                "name": preset["name"],
-                "slug": preset["slug"],
-                "preset_type": preset["preset_type"],
-                "voice_name": preset["voice_name"],
-                "shirt_color": preset["shirt_color"],
-                "system_prompt": preset["system_prompt"],
-                "context_memory": []
-            }
         raise HTTPException(status_code=404, detail=f"Persona '{slug}' not found.")
 
     return {
@@ -317,7 +335,7 @@ async def get_persona_by_slug(
         "voice_name": persona.voice_name,
         "shirt_color": persona.shirt_color,
         "system_prompt": persona.system_prompt,
-        "context_memory": persona.context_memory or []
+        "context_memory": persona.context_memory or {}
     }
 
 @app.put("/api/personas/{slug}")
@@ -378,81 +396,87 @@ async def clear_persona_memory(
 @app.websocket("/ws")
 async def websocket_endpoint(
     websocket: WebSocket,
-    slug: Optional[str] = "sara",
-    token: Optional[str] = Query(None),
-    gemini_api_key: Optional[str] = Query(None)
+    slug: Optional[str] = "sara"
 ):
     await websocket.accept()
-    logger.info(f"Browser client connecting to WebSocket for persona slug: '{slug}'.")
+    requested_slug = (slug or "sara").strip().lower()
 
-    if not token:
-        logger.warning("WebSocket rejected: Authentication token is missing.")
+    try:
+        raw_message = await asyncio.wait_for(
+            websocket.receive_text(), timeout=10
+        )
+        handshake = json.loads(raw_message)
+
+        if handshake.get("type") != "auth":
+            raise ValueError("Authentication message missing.")
+
+        raw_ticket = (handshake.get("ticket") or "").strip()
+        if not raw_ticket:
+            raise ValueError("Authentication ticket missing.")
+
+        ticket_hash = hashlib.sha256(
+            raw_ticket.encode("utf-8")
+        ).hexdigest()
+
+        now = datetime.now(timezone.utc)
+        async with AsyncSessionLocal() as db:
+            result = await db.execute(
+                update(models.WebSocketTicket)
+                .where(
+                    models.WebSocketTicket.token_hash == ticket_hash,
+                    models.WebSocketTicket.persona_slug == requested_slug,
+                    models.WebSocketTicket.expires_at > now,
+                    models.WebSocketTicket.consumed_at.is_(None)
+                )
+                .values(consumed_at=now)
+                .returning(
+                    models.WebSocketTicket.user_id,
+                    models.WebSocketTicket.persona_slug
+                )
+            )
+            ticket_row = result.first()
+            await db.commit()
+
+            if not ticket_row:
+                raise ValueError("Ticket invalid, expired, or already used.")
+
+            target_user_id, ticket_slug = ticket_row
+
+            u_res = await db.execute(
+                select(models.User).where(
+                    models.User.id == target_user_id
+                )
+            )
+            target_user = u_res.scalars().first()
+
+            p_res = await db.execute(
+                select(models.Persona).where(
+                    models.Persona.user_id == target_user_id,
+                    models.Persona.slug == ticket_slug
+                )
+            )
+            target_persona = p_res.scalars().first()
+
+        if not target_user or not target_persona:
+            raise ValueError("User or persona not found.")
+
+        api_key = (
+            handshake.get("gemini_api_key") or ""
+        ).strip() or os.getenv("GEMINI_API_KEY")
+
+        if not api_key:
+            raise ValueError("Gemini API key is missing.")
+
+    except Exception as e:
+        logger.warning("WebSocket authentication rejected: %s", str(e))
         await websocket.send_json({
             "type": "error",
-            "message": "Authentication required. Please log in first."
+            "message": "Authentication failed. Please reconnect and log in again."
         })
         await websocket.close(code=1008)
         return
 
-    # Use client-provided custom key if available, else server environment key
-    api_key = (gemini_api_key or "").strip() or os.getenv("GEMINI_API_KEY")
-    if not api_key:
-        logger.error("GEMINI_API_KEY is not set!")
-        await websocket.send_json({
-            "type": "error",
-            "message": "GEMINI_API_KEY is missing. Please provide a key in the navbar."
-        })
-        await websocket.close()
-        return
-
-    # Load User & Persona from DB
-    target_persona = None
-    target_user = None
-
-    async with AsyncSessionLocal() as db:
-        try:
-            payload = auth.jwt.decode(token, auth.SECRET_KEY, algorithms=[auth.ALGORITHM])
-            user_id = payload.get("sub")
-            if user_id:
-                u_res = await db.execute(select(models.User).where(models.User.id == user_id))
-                target_user = u_res.scalars().first()
-        except Exception as e:
-            logger.warning(f"WebSocket token validation failed: {e}")
-
-        if not target_user:
-            logger.warning("WebSocket rejected: Invalid or expired user token.")
-            await websocket.send_json({
-                "type": "error",
-                "message": "Invalid or expired session. Please log in again."
-            })
-            await websocket.close(code=1008)
-            return
-
-        # Find persona for this authenticated user
-        p_query = select(models.Persona).where(
-            models.Persona.slug == (slug or "sara").lower(),
-            models.Persona.user_id == target_user.id
-        )
-        p_res = await db.execute(p_query)
-        target_persona = p_res.scalars().first()
-
-        # If persona doesn't exist for this user, check if it's a known preset and auto-create it for this user
-        if not target_persona:
-            preset_key = (slug or "wholesome").lower()
-            preset = PRESET_TEMPLATES.get(preset_key, PRESET_TEMPLATES["wholesome"])
-            target_persona = models.Persona(
-                user_id=target_user.id,
-                name=preset["name"],
-                slug=preset["slug"],
-                preset_type=preset["preset_type"],
-                system_prompt=preset["system_prompt"],
-                voice_name=preset["voice_name"],
-                shirt_color=preset["shirt_color"],
-                context_memory=[]
-            )
-            db.add(target_persona)
-            await db.commit()
-            await db.refresh(target_persona)
+    logger.info("WebSocket authenticated for persona: %s", requested_slug)
 
     # Generate full persona prompt with user bio & past context memory
     full_instruction = build_full_system_prompt(target_persona, target_user)
@@ -699,8 +723,7 @@ async def websocket_endpoint(
                             await websocket.send_json({
                                 "type": "api_key_exhausted",
                                 "title": "API Key Quota Exhausted / Rate Limited",
-                                "message": "The Gemini API key quota has been exhausted or rate limited. Please add your own free Gemini API key from Google AI Studio, or contact sapandeep318@gmail.com for premium tier access.",
-                                "contact_email": "sapandeep318@gmail.com"
+                                "message": "The Gemini API key quota has been exhausted or rate limited. Please add your own Gemini API key from Google AI Studio.",
                             })
                         else:
                             await websocket.send_json({
@@ -774,8 +797,7 @@ async def websocket_endpoint(
                 await websocket.send_json({
                     "type": "api_key_exhausted",
                     "title": "API Key Quota Exhausted / Rate Limited",
-                    "message": "The Gemini API key quota has been exhausted or rate limited. Please add your own free Gemini API key from Google AI Studio, or contact sapandeep318@gmail.com for premium tier access.",
-                    "contact_email": "sapandeep318@gmail.com"
+                    "message": "The Gemini API key quota has been exhausted or rate limited. Please add your own Gemini API key from Google AI Studio.",
                 })
             else:
                 await websocket.send_json({

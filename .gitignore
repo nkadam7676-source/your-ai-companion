@@ -59,4 +59,10 @@ wheels/
 *.sln
 *.sw?
 
-.agents
+.agents/
+private_characters/
+
+# Local backup files
+*.backup
+*.bak
+*.fullbody-backup

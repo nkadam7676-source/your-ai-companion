@@ -73,4 +73,3 @@ npm run deploy
 ## 📬 Contact & Premium Tier Access
 
 For dedicated high-speed quota, custom avatars, or business inquiries, contact:
-- **Email**: [sapandeep318@gmail.com](mailto:sapandeep318@gmail.com)

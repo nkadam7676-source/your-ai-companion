@@ -4,6 +4,7 @@ import { useFrame } from '@react-three/fiber';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { VRMLoaderPlugin, VRMUtils } from '@pixiv/three-vrm';
 import { ExpressionController } from './ExpressionController';
+import { FullBodyAnimationController } from './FullBodyAnimationController';
 
 export function VRMAvatar({
   url = '/avatar.vrm',
@@ -19,6 +20,7 @@ export function VRMAvatar({
   const avatarGroupRef = useRef();
   const vrmRef = useRef(null);
   const controllerRef = useRef(null);
+  const fullBodyControllerRef = useRef(null);
   const [loading, setLoading] = useState(true);
   const [errorMsg, setErrorMsg] = useState(null);
 
@@ -124,6 +126,9 @@ export function VRMAvatar({
         const controller = new ExpressionController(vrm);
         controllerRef.current = controller;
 
+        const fullBodyController = new FullBodyAnimationController(vrm);
+        fullBodyControllerRef.current = fullBodyController;
+
         const available = controller.getAvailableExpressions();
 
         if (onVrmLoaded) {
@@ -149,8 +154,14 @@ export function VRMAvatar({
 
     return () => {
       isMounted = false;
+      if (fullBodyControllerRef.current) {
+        fullBodyControllerRef.current.dispose();
+        fullBodyControllerRef.current = null;
+      }
+      controllerRef.current = null;
       if (vrmRef.current) {
         VRMUtils.deepDispose(vrmRef.current.scene);
+        vrmRef.current = null;
       }
     };
   }, [url]);
@@ -201,6 +212,11 @@ export function VRMAvatar({
     } else if (!isPlayingMotion) {
       // Apply natural standing posture & procedural animations (breathing, wave, nod)
       controller.updatePose(state.clock.getElapsedTime());
+    }
+
+    // Animate body bones owned by FullBodyAnimationController
+    if (fullBodyControllerRef.current) {
+      fullBodyControllerRef.current.update(delta);
     }
 
     // Record motion frame if recording is active

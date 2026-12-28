@@ -172,31 +172,6 @@ export function ApiKeyModal({ isOpen, onClose }) {
             </a>.
           </div>
 
-          <div style={{
-            background: 'rgba(217, 119, 6, 0.05)',
-            border: '1px solid rgba(217, 119, 6, 0.2)',
-            borderRadius: '12px',
-            padding: '12px 14px',
-            marginBottom: '1.5rem',
-            fontSize: '0.84rem',
-            color: '#b45309',
-            lineHeight: '1.5'
-          }}>
-            <div style={{ fontWeight: 600, display: 'flex', alignItems: 'center', gap: '0.4rem', marginBottom: '0.25rem' }}>
-              <span>💎</span>
-              <span>Need High-Limit / Dedicated Premium Quota?</span>
-            </div>
-            <div style={{ color: '#92400e' }}>
-              If your free quota is exhausted, you can buy dedicated high-speed access. Contact us at{' '}
-              <a
-                href="mailto:sapandeep318@gmail.com?subject=Premium%20Tier%20Access%20Inquiry"
-                style={{ color: '#d97706', fontWeight: 600, textDecoration: 'underline' }}
-              >
-                sapandeep318@gmail.com
-              </a>.
-            </div>
-          </div>
-
           <div style={{ display: 'flex', gap: '0.75rem', justifyContent: 'flex-end' }}>
             {hasCustomKey && (
               <button

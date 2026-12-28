@@ -6,7 +6,7 @@ import heroImg from '../assets/hero-img.jpg';
 import '../styles/dashboard.css';
 
 const PRESET_INFO = {
-  wholesome: { name: 'Sara', icon: '💖', color: '#e84393', desc: 'Warm, sweet, caring & affectionate girlfriend.' },
+  wholesome: { name: 'Aarohi', icon: '💖', color: '#e84393', desc: 'Friendly, expressive, playful & thoughtful AI companion.' },
   tsundere: { name: 'Asuka', icon: '💢', color: '#ff4757', desc: 'Feisty & haughty, gets flustered, secretly adores you.' },
   yandere: { name: 'Yuno', icon: '🔪', color: '#8854d0', desc: 'Intensely devoted, obsessive & clingy.' },
   playful: { name: 'Maya', icon: '✨', color: '#00d2d3', desc: 'Witty, energetic, constantly teasing & joking.' },
@@ -62,52 +62,75 @@ export function Dashboard() {
 
   const fetchInitialData = async () => {
     setLoading(true);
+
+    if (!token) {
+      setUser(null);
+      setPersonas([]);
+      setLoading(false);
+      return;
+    }
+
     try {
-      // 1. Fetch user if token exists
-      if (token) {
-        const userRes = await fetch(`${API_BASE}/api/auth/me`, {
-          headers: { Authorization: `Bearer ${token}` }
-        });
-        if (userRes.ok) {
-          const userData = await userRes.json();
-          setUser(userData);
-          setBioInput(userData.about || '');
-        } else {
-          // Token expired
-          localStorage.removeItem('token');
-          setToken('');
-          setUser(null);
-        }
+      const userRes = await fetch(`${API_BASE}/api/auth/me`, {
+        headers: { Authorization: `Bearer ${token}` }
+      });
+
+      if (!userRes.ok) {
+        localStorage.removeItem('token');
+        setToken('');
+        setUser(null);
+        setPersonas([]);
+        setLoading(false);
+        return;
       }
 
-      // 2. Fetch Personas
-      const headers = token ? { Authorization: `Bearer ${token}` } : {};
-      const res = await fetch(`${API_BASE}/api/personas`, { headers });
+      const userData = await userRes.json();
+      setUser(userData);
+      setBioInput(userData.about || '');
+
+      const res = await fetch(`${API_BASE}/api/personas`, {
+        headers: { Authorization: `Bearer ${token}` }
+      });
+
       if (res.ok) {
         const data = await res.json();
         setPersonas(data);
+      } else {
+        setPersonas([]);
       }
     } catch (err) {
       console.error("Dashboard fetch error:", err);
+      setPersonas([]);
     } finally {
       setLoading(false);
     }
   };
 
   const handleOpenMemoryModal = async (persona) => {
-    setSelectedMemoryPersona(persona);
-    if (persona && persona.slug) {
-      try {
-        const headers = token ? { Authorization: `Bearer ${token}` } : {};
-        const res = await fetch(`${API_BASE}/api/personas/${persona.slug}`, { headers });
-        if (res.ok) {
-          const freshData = await res.json();
-          setSelectedMemoryPersona(freshData);
-          setPersonas(prev => prev.map(p => p.slug === persona.slug ? { ...p, context_memory: freshData.context_memory } : p));
-        }
-      } catch (e) {
-        console.error("Failed to fetch fresh memory:", e);
+    if (!token || !persona || !persona.slug) {
+      setSelectedMemoryPersona(null);
+      return;
+    }
+
+    try {
+      const res = await fetch(`${API_BASE}/api/personas/${persona.slug}`, {
+        headers: { Authorization: `Bearer ${token}` }
+      });
+
+      if (!res.ok) {
+        console.error("Unable to load persona memory.");
+        return;
       }
+
+      const freshData = await res.json();
+      setSelectedMemoryPersona(freshData);
+      setPersonas(prev => prev.map(p =>
+        p.slug === persona.slug
+          ? { ...p, context_memory: freshData.context_memory }
+          : p
+      ));
+    } catch (e) {
+      console.error("Failed to fetch fresh memory:", e);
     }
   };
 
@@ -143,7 +166,9 @@ export function Dashboard() {
     localStorage.removeItem('token');
     setToken('');
     setUser(null);
-    fetchInitialData();
+    setPersonas([]);
+    setSelectedMemoryPersona(null);
+    setShowUserDropdown(false);
   };
 
   const handleSaveBio = async () => {
