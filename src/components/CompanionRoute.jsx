@@ -133,7 +133,7 @@ export function CompanionRoute({ slug = 'sara' }) {
 
         const ticketResponse = await fetch(
           `${API_BASE}/api/ws-ticket?slug=${encodeURIComponent(slug)}`,
-          { headers: { Authorization: `Bearer ${token}` } }
+          { method: 'POST', headers: { Authorization: `Bearer ${token}` } }
         );
 
         if (!ticketResponse.ok) {
