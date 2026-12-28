@@ -18,6 +18,9 @@ export function CompanionRoute({ slug = 'sara' }) {
   const [quotaError, setQuotaError] = useState(null);
   
   const wsRef = useRef(null);
+  const reconnectTimerRef = useRef(null);
+  const reconnectEnabledRef = useRef(false);
+  const reconnectAttemptsRef = useRef(0);
   const audioContextRef = useRef(null);
   const nextPlayTimeRef = useRef(0);
   const activeSourcesRef = useRef([]);
@@ -113,6 +116,12 @@ export function CompanionRoute({ slug = 'sara' }) {
   };
 
   const startSession = async () => {
+    reconnectEnabledRef.current = true;
+    if (reconnectTimerRef.current) {
+      clearTimeout(reconnectTimerRef.current);
+      reconnectTimerRef.current = null;
+    }
+
     if (!token) {
       window.location.href = '/';
       return;
@@ -126,6 +135,14 @@ export function CompanionRoute({ slug = 'sara' }) {
       }
       if (audioContextRef.current.state === 'suspended') {
         await audioContextRef.current.resume();
+      }
+
+      if (
+        wsRef.current &&
+        (wsRef.current.readyState === WebSocket.OPEN ||
+         wsRef.current.readyState === WebSocket.CONNECTING)
+      ) {
+        return;
       }
 
       if (!wsRef.current || wsRef.current.readyState !== WebSocket.OPEN) {
@@ -160,6 +177,8 @@ export function CompanionRoute({ slug = 'sara' }) {
           if (msg.type === 'status' && msg.status === 'connected') {
             console.log(`Authenticated and connected for persona: ${slug}`);
             setIsConnected(true);
+            setErrorMsg(null);
+            reconnectAttemptsRef.current = 0;
             startMediaCapture();
             if (msg.persona) {
               setPersona(prev => ({ ...prev, ...msg.persona }));
@@ -208,6 +227,7 @@ export function CompanionRoute({ slug = 'sara' }) {
           }
           else if (msg.type === 'api_key_exhausted') {
             console.warn("API Key quota exhausted event received:", msg);
+            reconnectEnabledRef.current = false;
             stopAndClearAudioPlayback();
             setQuotaError({
               title: msg.title || 'API Key Limit Exceeded',
@@ -225,6 +245,7 @@ export function CompanionRoute({ slug = 'sara' }) {
               errText.includes('invalid') ||
               errText.includes('unregistered')
             ) {
+              reconnectEnabledRef.current = false;
               stopAndClearAudioPlayback();
               setQuotaError({
                 title: 'Gemini API Quota Exhausted',
@@ -267,8 +288,31 @@ export function CompanionRoute({ slug = 'sara' }) {
 
         ws.onclose = () => {
           console.log('WebSocket connection closed.');
+          if (wsRef.current === ws) {
+            wsRef.current = null;
+          }
           setIsConnected(false);
           stopMediaCapture();
+          stopAndClearAudioPlayback();
+
+          if (
+            reconnectEnabledRef.current &&
+            !reconnectTimerRef.current &&
+            reconnectAttemptsRef.current < 5
+          ) {
+            reconnectAttemptsRef.current += 1;
+            const delay = Math.min(2000 * reconnectAttemptsRef.current, 10000);
+            console.log(
+              `Reconnect attempt ${reconnectAttemptsRef.current}/5 in ${delay}ms`
+            );
+            reconnectTimerRef.current = setTimeout(() => {
+              reconnectTimerRef.current = null;
+              if (reconnectEnabledRef.current) startSession();
+            }, delay);
+          } else if (reconnectAttemptsRef.current >= 5) {
+            reconnectEnabledRef.current = false;
+            setErrorMsg("Connection could not be restored. Please reconnect manually.");
+          }
         };
       }
     } catch (err) {
@@ -279,6 +323,11 @@ export function CompanionRoute({ slug = 'sara' }) {
 
   useEffect(() => {
     return () => {
+      reconnectEnabledRef.current = false;
+      if (reconnectTimerRef.current) {
+        clearTimeout(reconnectTimerRef.current);
+        reconnectTimerRef.current = null;
+      }
       if (wsRef.current) {
         if (wsRef.current.readyState === WebSocket.OPEN) {
           wsRef.current.close();
