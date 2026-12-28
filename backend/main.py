@@ -15,6 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from datetime import datetime, timezone
 from sqlalchemy import select, text
 from google import genai
+import google.genai
 from google.genai import types
 from dotenv import load_dotenv
 
@@ -28,6 +29,7 @@ from memory import summarize_and_save_memory
 # Configure logging
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger("gemini-live-backend")
+logger.info(f"Google GenAI SDK version: {google.genai.__version__}")
 
 load_dotenv()
 
