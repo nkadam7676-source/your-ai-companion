@@ -499,3 +499,55 @@ body {
   overflow-x: auto;
   max-height: 120px;
 }
+
+
+/* Companion controls and mobile layout */
+.companion-media-controls {
+  position: absolute;
+  z-index: 25;
+  top: 82px;
+  left: 20px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  max-width: calc(100vw - 40px);
+}
+.media-control {
+  color: #f8fafc;
+  background: rgba(15, 23, 42, 0.88);
+  border: 1px solid rgba(255,255,255,0.2);
+  border-radius: 10px;
+  padding: 9px 13px;
+  font-size: 13px;
+  cursor: pointer;
+  backdrop-filter: blur(12px);
+}
+.media-control:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+.media-control.muted {
+  border-color: #f87171;
+  color: #fca5a5;
+}
+@media (max-width: 600px) {
+  .app-container {
+    height: 100dvh;
+    min-height: 100dvh;
+  }
+  .companion-media-controls {
+    top: 76px;
+    left: 10px;
+    gap: 6px;
+    max-width: calc(100vw - 20px);
+  }
+  .media-control {
+    padding: 8px 10px;
+    font-size: 12px;
+  }
+}
+@media (orientation: landscape) and (max-height: 500px) {
+  .companion-media-controls {
+    top: 60px;
+  }
+}

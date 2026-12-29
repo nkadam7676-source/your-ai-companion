@@ -36,6 +36,11 @@ export function CompanionRoute({ slug = 'sara' }) {
 
   const [hasStarted, setHasStarted] = useState(false);
   const [isAiSpeaking, setIsAiSpeaking] = useState(false);
+  const [isMicMuted, setIsMicMuted] = useState(false);
+  const [cameraEnabled, setCameraEnabled] = useState(false);
+  const [isLandscape, setIsLandscape] = useState(false);
+  const micMutedRef = useRef(false);
+  const cameraStreamRef = useRef(null);
 
   const token = localStorage.getItem('token') || '';
 
@@ -293,6 +298,7 @@ export function CompanionRoute({ slug = 'sara' }) {
           }
           setIsConnected(false);
           stopMediaCapture();
+          stopCameraCapture();
           stopAndClearAudioPlayback();
 
           if (
@@ -336,6 +342,7 @@ export function CompanionRoute({ slug = 'sara' }) {
         }
       }
       stopMediaCapture();
+      stopCameraCapture();
       if (audioContextRef.current && audioContextRef.current.state !== 'closed') {
         audioContextRef.current.close();
       }
@@ -345,102 +352,139 @@ export function CompanionRoute({ slug = 'sara' }) {
 
   const startMediaCapture = async () => {
     try {
+      if (mediaStreamRef.current) return;
       const stream = await navigator.mediaDevices.getUserMedia({
-        audio: { channelCount: 1, sampleRate: 16000 },
-        video: { width: { ideal: 640 }, height: { ideal: 480 }, frameRate: { ideal: 15 } }
+        audio: { channelCount: 1, sampleRate: 16000 }
       });
       mediaStreamRef.current = stream;
 
-      if (videoElementRef.current) {
-        videoElementRef.current.srcObject = stream;
-        videoElementRef.current.play().catch(e => console.log("Video play warning:", e));
-      }
-
-      // Audio Capture Pipeline (16kHz PCM)
       const AudioCtx = window.AudioContext || window.webkitAudioContext;
       micContextRef.current = new AudioCtx({ sampleRate: 16000 });
-
-      const audioTrack = stream.getAudioTracks()[0];
-      const audioStream = new MediaStream([audioTrack]);
-      const source = micContextRef.current.createMediaStreamSource(audioStream);
+      const source = micContextRef.current.createMediaStreamSource(stream);
       const processor = micContextRef.current.createScriptProcessor(4096, 1, 1);
       micProcessorRef.current = processor;
 
       processor.onaudioprocess = (e) => {
-        if (!wsRef.current || wsRef.current.readyState !== WebSocket.OPEN) return;
-        
+        if (micMutedRef.current || !wsRef.current ||
+            wsRef.current.readyState !== WebSocket.OPEN) return;
+
         const inputData = e.inputBuffer.getChannelData(0);
         let sumSq = 0;
         const int16Data = new Int16Array(inputData.length);
         for (let i = 0; i < inputData.length; i++) {
           const sample = inputData[i];
           sumSq += sample * sample;
-          const s = Math.max(-1, Math.min(1, sample));
-          int16Data[i] = s < 0 ? s * 0x8000 : s * 0x7FFF;
+          const v = Math.max(-1, Math.min(1, sample));
+          int16Data[i] = v < 0 ? v * 0x8000 : v * 0x7FFF;
         }
 
-        // Instant local barge-in: If user speaks into mic while AI is talking, cut AI audio immediately!
         const rms = Math.sqrt(sumSq / inputData.length);
         if (rms > 0.038 && activeSourcesRef.current.length > 0) {
           stopAndClearAudioPlayback();
         }
 
-        const buffer = int16Data.buffer;
-        const bytes = new Uint8Array(buffer);
+        const bytes = new Uint8Array(int16Data.buffer);
         let binary = '';
         for (let i = 0; i < bytes.length; i++) {
           binary += String.fromCharCode(bytes[i]);
         }
-        const b64 = btoa(binary);
-
-        wsRef.current.send(JSON.stringify({ type: 'audio', data: b64 }));
+        wsRef.current.send(JSON.stringify({
+          type: 'audio', data: btoa(binary)
+        }));
       };
 
       source.connect(processor);
       processor.connect(micContextRef.current.destination);
+    } catch (err) {
+      console.error("Microphone error:", err);
+      setErrorMsg("Microphone permission error: " + err.message);
+    }
+  };
 
-      // Video Capture Pipeline (1 Frame Per Second JPEG)
+  const stopMediaCapture = () => {
+    if (mediaStreamRef.current) {
+      mediaStreamRef.current.getTracks().forEach(t => t.stop());
+      mediaStreamRef.current = null;
+    }
+    if (micProcessorRef.current) {
+      micProcessorRef.current.disconnect();
+      micProcessorRef.current = null;
+    }
+    if (micContextRef.current) {
+      micContextRef.current.close().catch(() => {});
+      micContextRef.current = null;
+    }
+  };
+
+  const startCameraCapture = async () => {
+    try {
+      if (cameraStreamRef.current) return;
+      const stream = await navigator.mediaDevices.getUserMedia({
+        video: { width: { ideal: 640 }, height: { ideal: 480 },
+          frameRate: { ideal: 15 } }
+      });
+      cameraStreamRef.current = stream;
+      if (videoElementRef.current) {
+        videoElementRef.current.srcObject = stream;
+        await videoElementRef.current.play();
+      }
+
       const canvas = canvasRef.current;
       canvas.width = 640;
       canvas.height = 480;
       const ctx = canvas.getContext('2d');
 
       videoIntervalRef.current = setInterval(() => {
-        if (!wsRef.current || wsRef.current.readyState !== WebSocket.OPEN) return;
-        if (!videoElementRef.current || !videoElementRef.current.videoWidth) return;
-
-        ctx.drawImage(videoElementRef.current, 0, 0, canvas.width, canvas.height);
-        const dataUrl = canvas.toDataURL('image/jpeg', 0.6);
-        const base64Data = dataUrl.split(',')[1];
-
-        if (base64Data) {
-          wsRef.current.send(JSON.stringify({
-            type: 'video',
-            data: base64Data
-          }));
-        }
+        if (!wsRef.current || wsRef.current.readyState !== WebSocket.OPEN ||
+            !videoElementRef.current?.videoWidth) return;
+        ctx.drawImage(videoElementRef.current, 0, 0, 640, 480);
+        const data = canvas.toDataURL('image/jpeg', 0.6).split(',')[1];
+        if (data) wsRef.current.send(JSON.stringify({
+          type: 'video', data
+        }));
       }, 1000);
-
+      setCameraEnabled(true);
     } catch (err) {
-      console.error("Media error:", err);
-      setErrorMsg("Camera/Microphone permission denied: " + err.message);
+      console.error("Camera error:", err);
+      setErrorMsg("Camera permission error: " + err.message);
+      stopCameraCapture();
     }
   };
 
-  const stopMediaCapture = () => {
+  const stopCameraCapture = () => {
     if (videoIntervalRef.current) {
       clearInterval(videoIntervalRef.current);
       videoIntervalRef.current = null;
     }
-    if (mediaStreamRef.current) {
-      mediaStreamRef.current.getTracks().forEach(t => t.stop());
-      mediaStreamRef.current = null;
+    if (cameraStreamRef.current) {
+      cameraStreamRef.current.getTracks().forEach(t => t.stop());
+      cameraStreamRef.current = null;
     }
-    if (micProcessorRef.current && micContextRef.current) {
-      micProcessorRef.current.disconnect();
-    }
-    if (micContextRef.current) {
-      micContextRef.current.close();
+    if (videoElementRef.current) videoElementRef.current.srcObject = null;
+    setCameraEnabled(false);
+  };
+
+  const toggleMicMute = () => {
+    const next = !micMutedRef.current;
+    micMutedRef.current = next;
+    setIsMicMuted(next);
+  };
+
+  const toggleCamera = () => {
+    if (cameraStreamRef.current) stopCameraCapture();
+    else startCameraCapture();
+  };
+
+  const togglePhoneOrientation = async () => {
+    try {
+      if (!document.fullscreenElement) {
+        await document.documentElement.requestFullscreen();
+      }
+      const next = isLandscape ? 'portrait' : 'landscape';
+      await screen.orientation.lock(next);
+      setIsLandscape(!isLandscape);
+    } catch (err) {
+      setErrorMsg("Screen rotation lock is not supported by this browser. Please rotate your phone normally.");
     }
   };
 
@@ -454,7 +498,7 @@ export function CompanionRoute({ slug = 'sara' }) {
   const memoryCount = Array.isArray(persona?.context_memory) ? persona.context_memory.length : 0;
 
   return (
-    <div className="app-container" style={{ position: 'relative', width: '100vw', height: '100vh', overflow: 'hidden' }}>
+    <div className="app-container" style={{ position: 'relative', width: '100vw', height: '100dvh', overflow: 'hidden' }}>
       <section className="viewport-section" style={{ width: '100%', height: '100%', borderRadius: 0, border: 'none' }}>
         {/* Top Floating Control Bar */}
         <div style={{
@@ -582,6 +626,21 @@ export function CompanionRoute({ slug = 'sara' }) {
             title="Clear memory for this companion"
           >
             🧹 Clear Memory
+          </button>
+        </div>
+
+        <div className="companion-media-controls">
+          <button onClick={toggleMicMute} disabled={!isConnected}
+            className={isMicMuted ? "media-control muted" : "media-control"}>
+            {isMicMuted ? "Mic Muted" : "Mic On"}
+          </button>
+          <button onClick={toggleCamera} disabled={!isConnected}
+            className="media-control">
+            {cameraEnabled ? "Camera Off" : "Camera On"}
+          </button>
+          <button onClick={togglePhoneOrientation}
+            className="media-control">
+            {isLandscape ? "Portrait" : "Rotate"}
           </button>
         </div>
 
